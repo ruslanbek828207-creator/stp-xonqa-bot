@@ -60,21 +60,7 @@ EXCEL_PAXTAKOR_CANDIDATES = [
 
 # Qo‘shimcha OLT ro‘yxati (tugmalar uchun)
 EXTRA_OLT_NAMES = [
-    "Марказ",
-    "Дурвадик",
-    "Олажа",
     "Марказ2",
-    "Нурафшон",
-    "Навои",
-    "Олтин сохил",
-    "Пахтакор",
-    "Дўстлик",
-    "Дурман",
-    "Хонкобод",
-    "Ёш куч",
-    "Туркистон",
-    "Янги Турмуш",
-    "Пахтагул",
 ]
 
 # Har bir hudud / OLT uchun biriktirilgan montyorlar
@@ -682,7 +668,6 @@ def build_main_keyboard() -> ReplyKeyboardMarkup:
 
 
 keyboard = build_main_keyboard()
-EXTRA_OLT_BUTTON_MAP = {f"🏢 OLT {name}": name for name in EXTRA_OLT_NAMES}
 
 
 def build_electricians_keyboard() -> InlineKeyboardMarkup:
@@ -766,81 +751,6 @@ def format_splitter_ports_text(splitter_name: str, by_splitter: dict[str, list[d
             )
 
     return "\n".join(lines)
-
-
-def format_extra_olt_summary(olt_name: str) -> str:
-    kw = olt_name.lower().strip()
-    all_ports = markaz_olt_list + tayanch_olt_list + toma_olt_list + markaz2_olt_list + paxtakor_olt_list
-    matched_ports = [
-        p for p in all_ports
-        if kw in f"{p['splitter']} {p['client']} {p['login']} {p['address']} {p.get('ls', '')}".lower()
-    ]
-    matched_splitters = [
-        s for s in splitters_list
-        if kw in f"{s['number']} {s['splitter']} {s['model']} {s['address']} {s['town']} {s['real_sn']}".lower()
-    ]
-
-    extra_zone_rows = []
-    if kw in ("марказ", "markaz"):
-        busy_mkz = sum(1 for x in markaz_olt_list if x["client"] != "Бўш порт")
-        extra_zone_rows.append(
-            f"📊 Markaz OLT: <b>{len(markaz_splitters_order)}</b> та сплиттер, <b>{busy_mkz}/{len(markaz_olt_list)}</b> порт банд"
-        )
-    elif kw in ("хонкобод", "xonkobod"):
-        extra_zone_rows = [
-            f"• <b>{html.quote(e['number'])}</b> ({html.quote(e['set'])}) — {html.quote(e['address'])} | S/N: <code>{html.quote(e['serial'])}</code>"
-            for e in xonkobod_equipment_list[:6]
-        ]
-    elif kw in ("ёш куч", "yosh kuch", "yoshkuch"):
-        extra_zone_rows = [
-            f"• <b>{html.quote(e['number'])}</b> ({html.quote(e['set'])}) — {html.quote(e['address'])} (Кўча: {html.quote(e['street'])})"
-            for e in yosh_kuch_equipment_list[:6]
-        ]
-    elif kw in ("навои", "navoi"):
-        extra_zone_rows = [
-            f"• <b>{html.quote(e['number'])}</b> ({html.quote(e['set'])}) — {html.quote(e['address'])}"
-            for e in navoi_equipment_list[:6]
-        ]
-    elif kw in ("дурвадик", "durvadik"):
-        extra_zone_rows = [
-            f"• <b>{html.quote(e['number'])}</b> ({html.quote(e['set'])}) — {html.quote(e['address'])}"
-            for e in durvadik_list[:6]
-        ]
-    elif kw in ("пахтакор", "paxtakor"):
-        extra_zone_rows = [
-            f"• <b>{html.quote(e['number'])}</b> ({html.quote(e['set'])}) — {html.quote(e['address'])}"
-            for e in paxtakor_list[:6]
-        ]
-    elif kw in ("марказ2", "марказ 2", "markaz2", "markaz 2"):
-        extra_zone_rows = [
-            f"• <b>{html.quote(e['splitter_single'])}</b> / <b>{html.quote(e['splitter_ur'])}</b> ({html.quote(e['port_1xn'])}) — {html.quote(e['address'])}"
-            for e in markaz2_scheme_list[:6]
-        ]
-
-    lines = [f"🏢 <b>OLT: {html.quote(olt_name)}</b>"]
-    if matched_ports:
-        lines.append(f"🔌 OLT портларда топилди: <b>{len(matched_ports)} та</b>\n")
-        for item in matched_ports[:8]:
-            lines.append(
-                f"🏷 <b>{html.quote(item['splitter'])}</b> (Порт: {html.quote(item['port'])}) — <b>{html.quote(item['client'])}</b>\n"
-                f"   🔑 Логин: <code>{html.quote(item['login'])}</code> | 📞 Тел: {html.quote(item['phone'])}\n"
-                f"   🏠 Манзил: {html.quote(item['address'])}"
-            )
-    if extra_zone_rows:
-        lines.append("\n📡 Маълумот:\n" + "\n".join(extra_zone_rows))
-    if matched_splitters:
-        lines.append(f"\n⚡ Сплиттерлар базасида топилди: <b>{len(matched_splitters)} та</b>\n")
-        for s in matched_splitters[:5]:
-            lines.append(
-                f"📍 <b>{html.quote(s['town'])}</b> — <b>{html.quote(s['number'])}</b> ({html.quote(s['splitter'])} / {html.quote(s['model'])})\n"
-                f"   🏠 Манзил: {html.quote(s['address'])} | S/N: <code>{html.quote(s['real_sn'])}</code>"
-            )
-
-    if not matched_ports and not extra_zone_rows and not matched_splitters:
-        lines.append("ℹ️ Базада ҳозирча бу OLT бўйича ёзув топилмади (тугма фаол).")
-
-    text_out = "\n".join(lines)
-    return text_out[:4000] if len(text_out) > 4000 else text_out
 
 
 def search_all_databases(query: str) -> str:
@@ -1117,9 +1027,6 @@ async def text_handler(message: Message) -> None:
             "👷 <b>Хонқа тумани электрамонтёрлари рўйхати:</b>\nМаълумот олиш учун ходимни танланг:",
             reply_markup=build_electricians_keyboard()
         )
-    elif text in EXTRA_OLT_BUTTON_MAP:
-        olt_name = EXTRA_OLT_BUTTON_MAP[text]
-        await message.answer(format_extra_olt_summary(olt_name))
     else:
         await message.answer(search_all_databases(text))
 
