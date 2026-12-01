@@ -31,6 +31,7 @@ authorized_users = set()
 # Excel fayl nomlari
 EXCEL_SPLITTERS = "2.3.1.6_Оборудование_сетей_ШПД_10.11.2026_12h12m40s.xlsx"
 EXCEL_SUBSCRIBERS = "Xonqa.xlsx"
+EXCEL_MARKAZ = "Markaz_Xonqa_1_1_1_dan_14_16_4_gacha.xlsx"
 EXCEL_OLT_CANDIDATES = [
     "Tayanch OLT.xlsx",
     "Tayanch OLT_5.xlsx",
@@ -78,6 +79,7 @@ EXTRA_OLT_NAMES = [
 
 # Har bir hudud / OLT uchun biriktirilgan montyorlar
 ZONE_MONTYORS = {
+    "markaz": "Шоназаров Достон Хайитбоевич",
     "tayanch": "Jumaniyazov Ruslan",
     "toma": "Jumaniyazov Ruslan",
     "xonkobod": "Юсупов Бобур Сапарбой ўғли",
@@ -90,6 +92,12 @@ ZONE_MONTYORS = {
 
 splitters_list = []
 subscribers_list = []
+
+# Markaz OLT ma'lumotlari va montyori
+markaz_olt_list = []
+markaz_splitters_order = []
+markaz_by_splitter = {}
+markaz_montyor = ZONE_MONTYORS["markaz"]
 
 # Tayanch OLT ma'lumotlari va montyori
 tayanch_olt_list = []
@@ -150,23 +158,6 @@ def clean_phone(val) -> str:
         return s
 
 
-def detect_montyor_by_address_and_splitter(address: str, splitter: str, olt_label: str, fallback: str) -> str:
-    text = f"{address} {splitter} {olt_label}".lower()
-    if any(k in text for k in ("paxtakor", "пахтакор", "қирқёп", "qirqyop", "сарапоён", "sarapoyon")):
-        return ZONE_MONTYORS["paxtakor"]
-    if any(k in text for k in ("xonkobod", "хонкобод", "тинчлик", "tinchlik")):
-        return ZONE_MONTYORS["xonkobod"]
-    if any(k in text for k in ("ёш куч", "yosh kuch", "yoshkuch", "олмазор", "olmazor")):
-        return ZONE_MONTYORS["yosh_kuch"]
-    if any(k in text for k in ("навои", "navoi", "навхос", "navxos", "дўстлик", "do'stlik")):
-        return ZONE_MONTYORS["navoi"]
-    if any(k in text for k in ("дурвадик", "durvadik", "сарқипчоқ", "sarqipchoq", "мадир", "madir")):
-        return ZONE_MONTYORS["durvadik"]
-    if "марказ2" in text or "markaz 2" in text or "markaz2" in text:
-        return ZONE_MONTYORS["markaz2"]
-    return fallback
-
-
 def pick_column(df: pd.DataFrame, candidates: list[str], fallback_idx: int | None = None) -> str | None:
     cols_map = {str(c).strip().lower(): c for c in df.columns}
     for cand in candidates:
@@ -194,10 +185,10 @@ def parse_olt_sheet(df_sheet: pd.DataFrame, default_montyor: str = "") -> tuple[
     df_sheet = df_sheet.copy()
     detected_montyor = default_montyor
 
-    row0_vals = [str(x).strip().lower() for x in df_sheet.iloc[0, :7]] if len(df_sheet) > 0 else []
+    row0_vals = [str(x).strip().lower() for x in df_sheet.iloc[0, :min(len(df_sheet.columns), 8)]] if len(df_sheet) > 0 else []
     if any(k in row0_vals for k in ("spllikter", "splitter", "сплиттер", "login")):
         new_cols = list(df_sheet.columns)
-        for c_idx in range(min(len(new_cols), 7)):
+        for c_idx in range(min(len(new_cols), 8)):
             val_c = df_sheet.iloc[0, c_idx]
             if pd.notna(val_c) and str(val_c).strip():
                 new_cols[c_idx] = str(val_c).strip()
@@ -207,7 +198,7 @@ def parse_olt_sheet(df_sheet: pd.DataFrame, default_montyor: str = "") -> tuple[
     if len(df_sheet) > 0 and pd.isna(df_sheet.iloc[0, 0]):
         c1_str = str(df_sheet.iloc[0, 1]).strip() if len(df_sheet.columns) > 1 and pd.notna(df_sheet.iloc[0, 1]) else ""
         c2_str = str(df_sheet.iloc[0, 2]).strip() if len(df_sheet.columns) > 2 and pd.notna(df_sheet.iloc[0, 2]) else ""
-        if c2_str and c1_str.lower() in ("olt paxtakor", "paxtakor", "tayanch olt", "toma olt", "markaz 2", "марказ2"):
+        if c2_str and c1_str.lower() in ("olt paxtakor", "paxtakor", "tayanch olt", "toma olt", "markaz 2", "марказ2", "olt markaz", "markaz"):
             new_cols = list(df_sheet.columns)
             if len(new_cols) > 1:
                 new_cols[1] = "Spllikter"
@@ -235,6 +226,7 @@ def parse_olt_sheet(df_sheet: pd.DataFrame, default_montyor: str = "") -> tuple[
     phone_col = "Telfon nomeri" if "Telfon nomeri" in df_sheet.columns else (df_sheet.columns[4] if len(df_sheet.columns) > 4 else None)
     ip_phone_col = "ip-telfon" if "ip-telfon" in df_sheet.columns else (df_sheet.columns[5] if len(df_sheet.columns) > 5 else None)
     ip_col = "ip" if "ip" in df_sheet.columns else (df_sheet.columns[6] if len(df_sheet.columns) > 6 else None)
+    ls_col = pick_column(df_sheet, ["Лицевой счет", "Лицевой", "LS"], 7 if len(df_sheet.columns) > 7 else None)
 
     ports_out = []
     order_out = []
@@ -249,6 +241,7 @@ def parse_olt_sheet(df_sheet: pd.DataFrame, default_montyor: str = "") -> tuple[
         phone_val = row.get(phone_col) if phone_col else None
         ip_phone_val = row.get(ip_phone_col) if ip_phone_col else None
         ip_val = row.get(ip_col) if ip_col else None
+        ls_val = row.get(ls_col) if ls_col else None
 
         if pd.isna(port_raw):
             c1_s = " ".join(str(col1_val).split()) if pd.notna(col1_val) and str(col1_val).strip().lower() != "nan" else ""
@@ -257,7 +250,7 @@ def parse_olt_sheet(df_sheet: pd.DataFrame, default_montyor: str = "") -> tuple[
             if c1_s.lower() in ("spllikter", "splitter", "сплиттер"):
                 continue
 
-            if c2_s and c1_s.lower() in ("olt paxtakor", "paxtakor", "tayanch olt", "toma olt", "markaz 2", "марказ2"):
+            if c2_s and c1_s.lower() in ("olt paxtakor", "paxtakor", "tayanch olt", "toma olt", "markaz 2", "марказ2", "olt markaz", "markaz"):
                 current_splitter = f"{c1_s} {c2_s}".strip()
             elif c1_s:
                 current_splitter = c1_s
@@ -286,6 +279,7 @@ def parse_olt_sheet(df_sheet: pd.DataFrame, default_montyor: str = "") -> tuple[
         phone_str = clean_phone(phone_val)
         ip_phone_str = clean_phone(ip_phone_val)
         ip_str = str(ip_val).strip() if pd.notna(ip_val) and str(ip_val).strip() not in ("", "nan") else "-"
+        ls_str = str(ls_val).strip() if pd.notna(ls_val) and str(ls_val).strip() not in ("", "nan") else "-"
 
         entry = {
             "splitter": current_splitter,
@@ -296,6 +290,7 @@ def parse_olt_sheet(df_sheet: pd.DataFrame, default_montyor: str = "") -> tuple[
             "phone": phone_str,
             "ip_phone": ip_phone_str,
             "ip": ip_str,
+            "ls": ls_str,
             "montyor": detected_montyor
         }
         ports_out.append(entry)
@@ -326,9 +321,9 @@ try:
                         "town": town,
                         "real_sn": real_sn
                     })
-        print(f"✅ Сплиттерлар юкланди: {len(splitters_list)} та")
+        logging.info("Сплиттерлар юкланди: %s та", len(splitters_list))
 except Exception as e:
-    print(f"❌ Сплиттер файлини ўқишда хатолик: {e}")
+    logging.error("Сплиттер файлини ўқишда хатолик: %s", e)
 
 # 2. Abonentlar bazasini o'qish
 try:
@@ -357,9 +352,25 @@ try:
                         "rate_plan": rate_plan if rate_plan != 'nan' else '-',
                         "status": status_val if status_val != 'nan' else '-'
                     })
-        print(f"✅ Абонентлар базаси юкланди: {len(subscribers_list)} та")
+        logging.info("Абонентлар базаси юкланди: %s та", len(subscribers_list))
 except Exception as e:
-    print(f"❌ Абонентлар файлини ўқишда хатолик: {e}")
+    logging.error("Абонентлар файлини ўқишда хатолик: %s", e)
+
+# 2b. Markaz_Xonqa_1_1_1_dan_14_16_4_gacha.xlsx ni o'qish
+try:
+    if os.path.exists(EXCEL_MARKAZ):
+        xls_mkz = pd.ExcelFile(EXCEL_MARKAZ)
+        for s_name in xls_mkz.sheet_names:
+            df_mkz_raw = pd.read_excel(EXCEL_MARKAZ, sheet_name=s_name)
+            m_ports, m_order, m_by_sp, _ = parse_olt_sheet(df_mkz_raw, default_montyor=markaz_montyor)
+            markaz_olt_list.extend(m_ports)
+            for sp in m_order:
+                if sp not in markaz_splitters_order:
+                    markaz_splitters_order.append(sp)
+                markaz_by_splitter.setdefault(sp, []).extend(m_by_sp.get(sp, []))
+        logging.info("%s юкланди: %s та сплиттер, %s та порт", EXCEL_MARKAZ, len(markaz_splitters_order), len(markaz_olt_list))
+except Exception as e:
+    logging.error("%s файлини ўқишда хатолик: %s", EXCEL_MARKAZ, e)
 
 # 3. Tayanch OLT va TOMA OLT varaqlarini o'qish
 try:
@@ -373,16 +384,16 @@ try:
             tayanch_olt_list, tayanch_splitters_order, tayanch_by_splitter, _ = parse_olt_sheet(
                 df_t_raw, default_montyor=tayanch_montyor
             )
-            print(f"✅ Tayanch OLT юкланди: {len(tayanch_splitters_order)} та сплиттер, {len(tayanch_olt_list)} та порт (Монтёр: {tayanch_montyor})")
+            logging.info("Tayanch OLT юкланди: %s та сплиттер, %s та порт", len(tayanch_splitters_order), len(tayanch_olt_list))
 
         if "TOMA OLT" in sheet_names_clean:
             df_m_raw = pd.read_excel(olt_file, sheet_name=sheet_names_clean["TOMA OLT"])
             toma_olt_list, toma_splitters_order, toma_by_splitter, _ = parse_olt_sheet(
                 df_m_raw, default_montyor=toma_montyor
             )
-            print(f"✅ TOMA OLT портлари юкланди: {len(toma_splitters_order)} та сплиттер, {len(toma_olt_list)} та порт (Монтёр: {toma_montyor})")
+            logging.info("TOMA OLT портлари юкланди: %s та сплиттер, %s та порт", len(toma_splitters_order), len(toma_olt_list))
 except Exception as e:
-    print(f"❌ OLT файлини ўқишда хатолик: {e}")
+    logging.error("OLT файлини ўқишда хатолик: %s", e)
 
 # 3b. Toma OLT uskunalarini o'qish
 try:
@@ -413,9 +424,9 @@ try:
                         "serial": serial if serial and serial.lower() != "nan" else "-",
                         "montyor": toma_montyor
                     })
-        print(f"✅ {toma_eq_file} юкланди: {len(toma_equipment_list)} та (Монтёр: {toma_montyor})")
+        logging.info("%s юкланди: %s та", toma_eq_file, len(toma_equipment_list))
 except Exception as e:
-    print(f"❌ Toma OLT файлини ўқишда хатолик: {e}")
+    logging.error("Toma OLT файлини ўқишда хатолик: %s", e)
 
 # 3c. OLT_Xonkobod_tayyor.xlsx uskunalarini o'qish
 try:
@@ -437,9 +448,9 @@ try:
                         "serial": serial if serial and serial.lower() != "nan" else "-",
                         "montyor": xonkobod_montyor
                     })
-        print(f"✅ OLT_Xonkobod_tayyor.xlsx юкланди: {len(xonkobod_equipment_list)} та (Монтёр: {xonkobod_montyor})")
+        logging.info("OLT_Xonkobod_tayyor.xlsx юкланди: %s та", len(xonkobod_equipment_list))
 except Exception as e:
-    print(f"❌ OLT_Xonkobod_tayyor.xlsx файлини ўқишда хатолик: {e}")
+    logging.error("OLT_Xonkobod_tayyor.xlsx файлини ўқишда хатолик: %s", e)
 
 # 3d. OLT Yosh kuch.xlsx uskunalarini o'qish
 try:
@@ -463,9 +474,9 @@ try:
                         "address": addr if addr and addr.lower() != "nan" else "-",
                         "montyor": yosh_kuch_montyor
                     })
-        print(f"✅ OLT Yosh kuch.xlsx юкланди: {len(yosh_kuch_equipment_list)} та (Монтёр: {yosh_kuch_montyor})")
+        logging.info("OLT Yosh kuch.xlsx юкланди: %s та", len(yosh_kuch_equipment_list))
 except Exception as e:
-    print(f"❌ OLT Yosh kuch.xlsx файлини ўқишда хатолик: {e}")
+    logging.error("OLT Yosh kuch.xlsx файлини ўқишда хатолик: %s", e)
 
 # 3e. Navoi uskunalarini o'qish
 try:
@@ -496,9 +507,9 @@ try:
                         "address": addr if addr and addr.lower() != "nan" else "-",
                         "montyor": navoi_montyor
                     })
-        print(f"✅ {nav_eq_file} юкланди: {len(navoi_equipment_list)} та (Монтёр: {navoi_montyor})")
+        logging.info("%s юкланди: %s та", nav_eq_file, len(navoi_equipment_list))
 except Exception as e:
-    print(f"❌ Navoi файлини ўқишда хатолик: {e}")
+    logging.error("Navoi файлини ўқишда хатолик: %s", e)
 
 # 3f. Markaz 2.xlsx ma'lumotlarini o'qish
 try:
@@ -513,7 +524,7 @@ try:
             )
             for p in markaz2_olt_list:
                 p["montyor"] = markaz2_montyor
-            print(f"✅ Markaz 2 splitter юкланди: {len(markaz2_splitters_order)} та сплиттер, {len(markaz2_olt_list)} та порт (Монтёр: {markaz2_montyor})")
+            logging.info("Markaz 2 splitter юкланди: %s та сплиттер, %s та порт", len(markaz2_splitters_order), len(markaz2_olt_list))
 
         if "Markaz 2" in m2_sheets:
             df_m2_main = pd.read_excel(EXCEL_MARKAZ2, sheet_name=m2_sheets["Markaz 2"])
@@ -534,9 +545,9 @@ try:
                         "port_1xn": port_1xn if port_1xn and port_1xn.lower() != "nan" else "-",
                         "address": addr_val if addr_val and addr_val.lower() != "nan" else "-",
                     })
-            print(f"✅ Markaz 2 схемаси юкланди: {len(markaz2_scheme_list)} та ёзув")
+            logging.info("Markaz 2 схемаси юкланди: %s та ёзув", len(markaz2_scheme_list))
 except Exception as e:
-    print(f"❌ Markaz 2.xlsx файлини ўқишда хатолик: {e}")
+    logging.error("Markaz 2.xlsx файлини ўқишда хатолик: %s", e)
 
 # 3g. Durvadik.xlsx ma'lumotlarini o'qish
 try:
@@ -570,9 +581,9 @@ try:
                         "address": addr_val if addr_val and addr_val.lower() != "nan" else "-",
                         "montyor": durvadik_montyor
                     })
-        print(f"✅ Durvadik.xlsx юкланди: {len(durvadik_list)} та (Монтёр: {durvadik_montyor})")
+        logging.info("Durvadik.xlsx юкланди: %s та", len(durvadik_list))
 except Exception as e:
-    print(f"❌ Durvadik.xlsx файлини ўқишда хатолик: {e}")
+    logging.error("Durvadik.xlsx файлини ўқишда хатолик: %s", e)
 
 # 3h. OLT Paxtakor ma'lumotlarini o'qish ("OLT Paxtakor" va "Splitter" varaqlari)
 try:
@@ -589,10 +600,7 @@ try:
             )
             for p in paxtakor_olt_list:
                 p["montyor"] = paxtakor_montyor
-            print(
-                f"✅ {paxt_eq_file} [Splitter] юкланди: {len(paxtakor_splitters_order)} та сплиттер, "
-                f"{len(paxtakor_olt_list)} та порт (Монтёр: {paxtakor_montyor})"
-            )
+            logging.info("%s [Splitter] юкланди: %s та сплиттер, %s та порт", paxt_eq_file, len(paxtakor_splitters_order), len(paxtakor_olt_list))
 
         main_sheet_key = next((k for k in paxt_sheets if k != "splitter"), None)
         if main_sheet_key:
@@ -623,9 +631,9 @@ try:
                         "address": addr_val if addr_val and addr_val.lower() != "nan" else "-",
                         "montyor": paxtakor_montyor
                     })
-            print(f"✅ {paxt_eq_file} [{paxt_sheets[main_sheet_key]}] юкланди: {len(paxtakor_list)} та")
+            logging.info("%s [%s] юкланди: %s та", paxt_eq_file, paxt_sheets[main_sheet_key], len(paxtakor_list))
 except Exception as e:
-    print(f"❌ OLT Paxtakor файлини ўқишда хатолик: {e}")
+    logging.error("OLT Paxtakor файлини ўқишда хатолик: %s", e)
 
 ELECTRICIANS_DATA = {
     "elect_1": {"name": "Шоназаров Достон Хайитбоевич", "phone": "+998995054885", "zone": "Хонқа тумани, Марказий МФЙ (OLT Марказ / Марказ2)", "task": "Оптик тармоқларни тортиш, сварка қилиш ва абонентларни улаш."},
@@ -646,7 +654,7 @@ ELECTRICIANS_DATA = {
     "elect_17": {"name": "Якубов Жасурбек Ахмеджонович", "phone": "+998995606787", "zone": "Хонқа тумани, Янги ҳаёт МФЙ", "task": "Оптик кабель узилишларини тезкор бартараф этиш."},
     "elect_18": {"name": "Машарипов Али Валиевич", "phone": "+998995603931", "zone": "Хонқа тумани, Дўстлик МФЙ (OLT Навои)", "task": "Тармоқ қурилмаларини ўрнатиш ва созлаш."},
     "elect_19": {"name": "Ваисов Рустам Юсуфбоевич", "phone": "+998995603935", "zone": "Хонқа тумани, Меҳнатобод МФЙ", "task": "Абонентларга сифатли интернет улаш ва линияларни текшириш."},
-    "elect_20": {"name": "Юлдошов Кадамбой Атабоевич", "phone": "+998995603007", "zone": "Хонқа тумани, Олмазор МФЙ (OLT Yosh kuch)", "task": "Электр ва оптик тармоқларда профилактика ишлари."},
+    "elect_20": {"name": "Юлдошов Кадамбой Атабоевич", "phone": "+998995603007", "zone": "Хонқа тумани, Олмазор МФЙ (OLT Ёш куч)", "task": "Электр ва оптик тармоқларда профилактика ишлари."},
 }
 
 
@@ -654,9 +662,10 @@ def build_main_keyboard() -> ReplyKeyboardMarkup:
     rows = [
         [
             KeyboardButton(text="🌐 Интернет тарифлари"),
-            KeyboardButton(text="🔍 Абонент қидириш")
+            KeyboardButton(text="🔍 Абонент ва сплиттер қидириш")
         ],
         [
+            KeyboardButton(text="🏢 Markaz OLT"),
             KeyboardButton(text="🔌 Tayanch OLT"),
             KeyboardButton(text="📡 TOMA")
         ],
@@ -702,10 +711,14 @@ def build_olt_page_keyboard(
     row = []
     for idx in range(start_idx, end_idx):
         sp_name = splitters_order[idx]
-        ports_cnt = len(by_splitter.get(sp_name, []))
-        busy_cnt = sum(1 for p in by_splitter.get(sp_name, []) if p["client"] != "Бўш порт")
-        label = f"{short_splitter_label(sp_name, prefixes)} ({busy_cnt}/{ports_cnt})"
-        row.append(InlineKeyboardButton(text=label, callback_data=f"{cb_prefix}_sp_{idx}_{page}"))
+        ports = by_splitter.get(sp_name, [])
+        short_lbl = short_splitter_label(sp_name, prefixes)
+        if ports:
+            busy_cnt = sum(1 for p in ports if p["client"] != "Бўш порт")
+            label = f"{short_lbl} ({busy_cnt}/{len(ports)})"
+        else:
+            label = short_lbl
+        row.append(InlineKeyboardButton(text=label[:32], callback_data=f"{cb_prefix}_sp_{idx}_{page}"))
         if len(row) == 2:
             rows.append(row)
             row = []
@@ -723,19 +736,13 @@ def build_olt_page_keyboard(
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def format_splitter_ports_text(splitter_name: str, by_splitter: dict[str, list[dict]], montyor: str = "", olt_label: str = "") -> str:
+def format_splitter_ports_text(splitter_name: str, by_splitter: dict[str, list[dict]], montyor: str = "") -> str:
     ports = by_splitter.get(splitter_name, [])
     busy_cnt = sum(1 for p in ports if p["client"] != "Бўш порт")
     free_cnt = len(ports) - busy_cnt
 
     lines = [f"🔌 <b>{html.quote(splitter_name)}</b>"]
-    if ports:
-        sample_m = detect_montyor_by_address_and_splitter(
-            ports[0].get("address", ""), splitter_name, olt_label, montyor
-        )
-        if sample_m:
-            lines.append(f"👷 Участка монтёри: <b>{html.quote(sample_m)}</b>")
-    elif montyor:
+    if montyor:
         lines.append(f"👷 Участка монтёри: <b>{html.quote(montyor)}</b>")
     lines.append(f"📊 Портлар: <b>{busy_cnt} банд</b> / <b>{free_cnt} бўш</b> (Жами: {len(ports)} та)\n")
 
@@ -744,6 +751,8 @@ def format_splitter_ports_text(splitter_name: str, by_splitter: dict[str, list[d
             lines.append(f"<b>{html.quote(p['port'])}-порт:</b> ⚪ <i>Бўш порт</i>")
         else:
             extra = []
+            if p.get("ls") and p["ls"] != "-":
+                extra.append(f"Л/С: <code>{html.quote(p['ls'])}</code>")
             if p["ip_phone"] != "-":
                 extra.append(f"IP-тел: {html.quote(p['ip_phone'])}")
             if p["ip"] != "-":
@@ -759,269 +768,66 @@ def format_splitter_ports_text(splitter_name: str, by_splitter: dict[str, list[d
     return "\n".join(lines)
 
 
-def build_toma_eq_page_keyboard(page: int, page_size: int = 15) -> InlineKeyboardMarkup:
-    total_items = len(toma_equipment_list)
-    total_pages = max(1, math.ceil(total_items / page_size))
-    page = max(0, min(page, total_pages - 1))
-
-    nav_row = []
-    if page > 0:
-        nav_row.append(InlineKeyboardButton(text="⬅️ Олдинги", callback_data=f"tomaeq_pg_{page - 1}"))
-    nav_row.append(InlineKeyboardButton(text=f"📄 {page + 1}/{total_pages}", callback_data="tomaeq_noop"))
-    if page < total_pages - 1:
-        nav_row.append(InlineKeyboardButton(text="Кейинги ➡️", callback_data=f"tomaeq_pg_{page + 1}"))
-
-    return InlineKeyboardMarkup(inline_keyboard=[nav_row])
-
-
-def format_toma_eq_page_text(page: int, page_size: int = 15) -> tuple[str, int]:
-    total_items = len(toma_equipment_list)
-    total_pages = max(1, math.ceil(total_items / page_size))
-    page = max(0, min(page, total_pages - 1))
-
-    start_idx = page * page_size
-    end_idx = min(start_idx + page_size, total_items)
-
-    lines = [
-        f"📡 <b>TOMA OLT ускуналари</b> (Жами: <b>{total_items} та</b> | Саҳифа {page + 1}/{total_pages})\n"
-        f"👷 Электромонтёр: <b>{html.quote(toma_montyor)}</b>\n"
-    ]
-    for item in toma_equipment_list[start_idx:end_idx]:
-        serial_part = f" | 🔢 S/N: <code>{html.quote(item['serial'])}</code>" if item["serial"] != "-" else ""
-        lines.append(
-            f"• <b>{html.quote(item['number'])}</b> ({html.quote(item['set'])})\n"
-            f"  🏠 {html.quote(item['address'])}{serial_part}"
-        )
-    return "\n".join(lines), page
-
-
-def build_xonkobod_page_keyboard(page: int, page_size: int = 15) -> InlineKeyboardMarkup:
-    total_items = len(xonkobod_equipment_list)
-    total_pages = max(1, math.ceil(total_items / page_size))
-    page = max(0, min(page, total_pages - 1))
-
-    nav_row = []
-    if page > 0:
-        nav_row.append(InlineKeyboardButton(text="⬅️ Олдинги", callback_data=f"xonk_pg_{page - 1}"))
-    nav_row.append(InlineKeyboardButton(text=f"📄 {page + 1}/{total_pages}", callback_data="xonk_noop"))
-    if page < total_pages - 1:
-        nav_row.append(InlineKeyboardButton(text="Кейинги ➡️", callback_data=f"xonk_pg_{page + 1}"))
-
-    return InlineKeyboardMarkup(inline_keyboard=[nav_row])
-
-
-def format_xonkobod_page_text(page: int, page_size: int = 15) -> tuple[str, int]:
-    total_items = len(xonkobod_equipment_list)
-    total_pages = max(1, math.ceil(total_items / page_size))
-    page = max(0, min(page, total_pages - 1))
-
-    start_idx = page * page_size
-    end_idx = min(start_idx + page_size, total_items)
-
-    lines = [
-        f"📡 <b>OLT Xonkobod ускуналари</b> (Жами: <b>{total_items} та</b> | Саҳифа {page + 1}/{total_pages})\n"
-        f"👷 Электромонтёр: <b>{html.quote(xonkobod_montyor)}</b>\n"
-    ]
-    for item in xonkobod_equipment_list[start_idx:end_idx]:
-        lines.append(
-            f"• <b>{html.quote(item['number'])}</b> ({html.quote(item['set'])})\n"
-            f"  🏠 {html.quote(item['address'])}"
-        )
-    return "\n".join(lines), page
-
-
-def build_yosh_kuch_page_keyboard(page: int, page_size: int = 15) -> InlineKeyboardMarkup:
-    total_items = len(yosh_kuch_equipment_list)
-    total_pages = max(1, math.ceil(total_items / page_size))
-    page = max(0, min(page, total_pages - 1))
-
-    nav_row = []
-    if page > 0:
-        nav_row.append(InlineKeyboardButton(text="⬅️ Олдинги", callback_data=f"yk_pg_{page - 1}"))
-    nav_row.append(InlineKeyboardButton(text=f"📄 {page + 1}/{total_pages}", callback_data="yk_noop"))
-    if page < total_pages - 1:
-        nav_row.append(InlineKeyboardButton(text="Кейинги ➡️", callback_data=f"yk_pg_{page + 1}"))
-
-    return InlineKeyboardMarkup(inline_keyboard=[nav_row])
-
-
-def format_yosh_kuch_page_text(page: int, page_size: int = 15) -> tuple[str, int]:
-    total_items = len(yosh_kuch_equipment_list)
-    total_pages = max(1, math.ceil(total_items / page_size))
-    page = max(0, min(page, total_pages - 1))
-
-    start_idx = page * page_size
-    end_idx = min(start_idx + page_size, total_items)
-
-    lines = [
-        f"📡 <b>OLT Yosh kuch объектлари</b> (Жами: <b>{total_items} та</b> | Саҳифа {page + 1}/{total_pages})\n"
-        f"👷 Электромонтёр: <b>{html.quote(yosh_kuch_montyor)}</b>\n"
-    ]
-    for item in yosh_kuch_equipment_list[start_idx:end_idx]:
-        lines.append(
-            f"• <b>{html.quote(item['number'])}</b> ({html.quote(item['set'])})\n"
-            f"  🏠 {html.quote(item['address'])}"
-        )
-    return "\n".join(lines), page
-
-
-def build_navoi_page_keyboard(page: int, page_size: int = 15) -> InlineKeyboardMarkup:
-    total_items = len(navoi_equipment_list)
-    total_pages = max(1, math.ceil(total_items / page_size))
-    page = max(0, min(page, total_pages - 1))
-
-    nav_row = []
-    if page > 0:
-        nav_row.append(InlineKeyboardButton(text="⬅️ Олдинги", callback_data=f"nav_pg_{page - 1}"))
-    nav_row.append(InlineKeyboardButton(text=f"📄 {page + 1}/{total_pages}", callback_data="nav_noop"))
-    if page < total_pages - 1:
-        nav_row.append(InlineKeyboardButton(text="Кейинги ➡️", callback_data=f"nav_pg_{page + 1}"))
-
-    return InlineKeyboardMarkup(inline_keyboard=[nav_row])
-
-
-def format_navoi_page_text(page: int, page_size: int = 15) -> tuple[str, int]:
-    total_items = len(navoi_equipment_list)
-    total_pages = max(1, math.ceil(total_items / page_size))
-    page = max(0, min(page, total_pages - 1))
-
-    start_idx = page * page_size
-    end_idx = min(start_idx + page_size, total_items)
-
-    lines = [
-        f"📡 <b>OLT Навои объектлари</b> (Жами: <b>{total_items} та</b> | Саҳифа {page + 1}/{total_pages})\n"
-        f"👷 Электромонтёр: <b>{html.quote(navoi_montyor)}</b>\n"
-    ]
-    for item in navoi_equipment_list[start_idx:end_idx]:
-        rep_part = f" (<code>{html.quote(item['repeat_code'])}</code>)" if item.get("repeat_code") and item["repeat_code"] != "-" else ""
-        lines.append(
-            f"• <b>{html.quote(item['number'])}</b>{rep_part} {html.quote(item['set'])}\n"
-            f"  🏠 {html.quote(item['address'])}"
-        )
-    return "\n".join(lines), page
-
-
-def build_durvadik_page_keyboard(page: int, page_size: int = 15) -> InlineKeyboardMarkup:
-    total_items = len(durvadik_list)
-    total_pages = max(1, math.ceil(total_items / page_size))
-    page = max(0, min(page, total_pages - 1))
-
-    nav_row = []
-    if page > 0:
-        nav_row.append(InlineKeyboardButton(text="⬅️ Олдинги", callback_data=f"durv_pg_{page - 1}"))
-    nav_row.append(InlineKeyboardButton(text=f"📄 {page + 1}/{total_pages}", callback_data="durv_noop"))
-    if page < total_pages - 1:
-        nav_row.append(InlineKeyboardButton(text="Кейинги ➡️", callback_data=f"durv_pg_{page + 1}"))
-
-    return InlineKeyboardMarkup(inline_keyboard=[nav_row])
-
-
-def format_durvadik_page_text(page: int, page_size: int = 15) -> tuple[str, int]:
-    total_items = len(durvadik_list)
-    total_pages = max(1, math.ceil(total_items / page_size))
-    page = max(0, min(page, total_pages - 1))
-
-    start_idx = page * page_size
-    end_idx = min(start_idx + page_size, total_items)
-
-    lines = [
-        f"🏢 <b>OLT Дурвадик</b> (Жами: <b>{total_items} та</b> | Саҳифа {page + 1}/{total_pages})\n"
-        f"👷 Электромонтёр: <b>{html.quote(durvadik_montyor)}</b>\n"
-    ]
-    for item in durvadik_list[start_idx:end_idx]:
-        tr_part = f" [T/r: {html.quote(item['tr'])}]" if item.get("tr") and item["tr"] != "-" else ""
-        lines.append(
-            f"• <b>{html.quote(item['number'])}</b>{tr_part} {html.quote(item['set'])}\n"
-            f"  🏠 {html.quote(item['address'])}"
-        )
-    return "\n".join(lines), page
-
-
-def build_paxtakor_page_keyboard(page: int, page_size: int = 15) -> InlineKeyboardMarkup:
-    total_items = len(paxtakor_list)
-    total_pages = max(1, math.ceil(total_items / page_size))
-    page = max(0, min(page, total_pages - 1))
-
-    nav_row = []
-    if page > 0:
-        nav_row.append(InlineKeyboardButton(text="⬅️ Олдинги", callback_data=f"paxt_pg_{page - 1}"))
-    nav_row.append(InlineKeyboardButton(text=f"📄 {page + 1}/{total_pages}", callback_data="paxt_noop"))
-    if page < total_pages - 1:
-        nav_row.append(InlineKeyboardButton(text="Кейинги ➡️", callback_data=f"paxt_pg_{page + 1}"))
-
-    return InlineKeyboardMarkup(inline_keyboard=[nav_row])
-
-
-def format_paxtakor_page_text(page: int, page_size: int = 15) -> tuple[str, int]:
-    total_items = len(paxtakor_list)
-    total_pages = max(1, math.ceil(total_items / page_size))
-    page = max(0, min(page, total_pages - 1))
-
-    start_idx = page * page_size
-    end_idx = min(start_idx + page_size, total_items)
-
-    lines = [
-        f"🏢 <b>OLT Пахтакор</b> (Жами: <b>{total_items} та</b> | Саҳифа {page + 1}/{total_pages})\n"
-        f"👷 Электромонтёр: <b>{html.quote(paxtakor_montyor)}</b>\n"
-    ]
-    for item in paxtakor_list[start_idx:end_idx]:
-        tr_part = f" [T/r: {html.quote(item['tr'])}]" if item.get("tr") and item["tr"] != "-" else ""
-        lines.append(
-            f"• <b>{html.quote(item['number'])}</b>{tr_part} {html.quote(item['set'])}\n"
-            f"  🏠 {html.quote(item['address'])}"
-        )
-    return "\n".join(lines), page
-
-
 def format_extra_olt_summary(olt_name: str) -> str:
     kw = olt_name.lower().strip()
+    all_ports = markaz_olt_list + tayanch_olt_list + toma_olt_list + markaz2_olt_list + paxtakor_olt_list
     matched_ports = [
-        p for p in (tayanch_olt_list + toma_olt_list + markaz2_olt_list + paxtakor_olt_list)
-        if kw in f"{p['splitter']} {p['client']} {p['login']} {p['address']} {p.get('montyor', '')}".lower()
+        p for p in all_ports
+        if kw in f"{p['splitter']} {p['client']} {p['login']} {p['address']} {p.get('ls', '')}".lower()
     ]
     matched_splitters = [
         s for s in splitters_list
         if kw in f"{s['number']} {s['splitter']} {s['model']} {s['address']} {s['town']} {s['real_sn']}".lower()
     ]
-    matched_xonkobod = [
-        e for e in xonkobod_equipment_list
-        if kw in ("хонкобод", "xonkobod")
-        or kw in f"{e['set']} {e['number']} {e['address']} {e['serial']} {e.get('montyor', '')}".lower()
-    ]
-    matched_yosh_kuch = [
-        e for e in yosh_kuch_equipment_list
-        if kw in ("ёш куч", "yosh kuch", "yoshkuch")
-        or kw in f"{e['set']} {e['number']} {e.get('street', '')} {e['address']} {e.get('montyor', '')}".lower()
-    ]
-    matched_navoi = [
-        e for e in navoi_equipment_list
-        if kw in ("навои", "navoi", "навхос", "navxos")
-        or kw in f"{e['set']} {e['number']} {e.get('repeat_code', '')} {e['address']} {e.get('montyor', '')}".lower()
-    ]
-    matched_durvadik = [
-        e for e in durvadik_list
-        if kw in ("дурвадик", "durvadik")
-        or kw in f"{e['set']} {e['number']} {e['address']} {e.get('montyor', '')}".lower()
-    ]
-    matched_paxtakor = [
-        e for e in paxtakor_list
-        if kw in ("пахтакор", "paxtakor")
-        or kw in f"{e['set']} {e['number']} {e['address']} {e.get('montyor', '')}".lower()
-    ]
+
+    extra_zone_rows = []
+    if kw in ("марказ", "markaz"):
+        busy_mkz = sum(1 for x in markaz_olt_list if x["client"] != "Бўш порт")
+        extra_zone_rows.append(
+            f"📊 Markaz OLT: <b>{len(markaz_splitters_order)}</b> та сплиттер, <b>{busy_mkz}/{len(markaz_olt_list)}</b> порт банд"
+        )
+    elif kw in ("хонкобод", "xonkobod"):
+        extra_zone_rows = [
+            f"• <b>{html.quote(e['number'])}</b> ({html.quote(e['set'])}) — {html.quote(e['address'])} | S/N: <code>{html.quote(e['serial'])}</code>"
+            for e in xonkobod_equipment_list[:6]
+        ]
+    elif kw in ("ёш куч", "yosh kuch", "yoshkuch"):
+        extra_zone_rows = [
+            f"• <b>{html.quote(e['number'])}</b> ({html.quote(e['set'])}) — {html.quote(e['address'])} (Кўча: {html.quote(e['street'])})"
+            for e in yosh_kuch_equipment_list[:6]
+        ]
+    elif kw in ("навои", "navoi"):
+        extra_zone_rows = [
+            f"• <b>{html.quote(e['number'])}</b> ({html.quote(e['set'])}) — {html.quote(e['address'])}"
+            for e in navoi_equipment_list[:6]
+        ]
+    elif kw in ("дурвадик", "durvadik"):
+        extra_zone_rows = [
+            f"• <b>{html.quote(e['number'])}</b> ({html.quote(e['set'])}) — {html.quote(e['address'])}"
+            for e in durvadik_list[:6]
+        ]
+    elif kw in ("пахтакор", "paxtakor"):
+        extra_zone_rows = [
+            f"• <b>{html.quote(e['number'])}</b> ({html.quote(e['set'])}) — {html.quote(e['address'])}"
+            for e in paxtakor_list[:6]
+        ]
+    elif kw in ("марказ2", "марказ 2", "markaz2", "markaz 2"):
+        extra_zone_rows = [
+            f"• <b>{html.quote(e['splitter_single'])}</b> / <b>{html.quote(e['splitter_ur'])}</b> ({html.quote(e['port_1xn'])}) — {html.quote(e['address'])}"
+            for e in markaz2_scheme_list[:6]
+        ]
 
     lines = [f"🏢 <b>OLT: {html.quote(olt_name)}</b>"]
     if matched_ports:
         lines.append(f"🔌 OLT портларда топилди: <b>{len(matched_ports)} та</b>\n")
         for item in matched_ports[:8]:
-            m_name = detect_montyor_by_address_and_splitter(
-                item.get("address", ""), item.get("splitter", ""), olt_name, item.get("montyor", "")
-            )
-            mont_str = f" | 👷 {html.quote(m_name)}" if m_name else ""
             lines.append(
-                f"🏷 <b>{html.quote(item['splitter'])}</b> (Порт: {html.quote(item['port'])}) — <b>{html.quote(item['client'])}</b>{mont_str}\n"
+                f"🏷 <b>{html.quote(item['splitter'])}</b> (Порт: {html.quote(item['port'])}) — <b>{html.quote(item['client'])}</b>\n"
                 f"   🔑 Логин: <code>{html.quote(item['login'])}</code> | 📞 Тел: {html.quote(item['phone'])}\n"
                 f"   🏠 Манзил: {html.quote(item['address'])}"
             )
+    if extra_zone_rows:
+        lines.append("\n📡 Маълумот:\n" + "\n".join(extra_zone_rows))
     if matched_splitters:
         lines.append(f"\n⚡ Сплиттерлар базасида топилди: <b>{len(matched_splitters)} та</b>\n")
         for s in matched_splitters[:5]:
@@ -1030,606 +836,450 @@ def format_extra_olt_summary(olt_name: str) -> str:
                 f"   🏠 Манзил: {html.quote(s['address'])} | S/N: <code>{html.quote(s['real_sn'])}</code>"
             )
 
-    if matched_xonkobod and kw not in ("хонкобод", "xonkobod"):
-        lines.append(
-            f"\n📡 <b>OLT Xonkobod ускуналарида ({len(matched_xonkobod)} та)</b> "
-            f"| 👷 Монтёр: <b>{html.quote(xonkobod_montyor)}</b>:\n"
-        )
-        for e in matched_xonkobod[:8]:
-            lines.append(
-                f"• <b>{html.quote(e['number'])}</b> ({html.quote(e['set'])})\n"
-                f"  🏠 {html.quote(e['address'])}"
-            )
-
-    if matched_yosh_kuch and kw not in ("ёш куч", "yosh kuch", "yoshkuch"):
-        lines.append(
-            f"\n📡 <b>OLT Yosh kuch объектларида ({len(matched_yosh_kuch)} та)</b> "
-            f"| 👷 Монтёр: <b>{html.quote(yosh_kuch_montyor)}</b>:\n"
-        )
-        for e in matched_yosh_kuch[:8]:
-            lines.append(
-                f"• <b>{html.quote(e['number'])}</b> ({html.quote(e['set'])})\n"
-                f"  🏠 {html.quote(e['address'])}"
-            )
-
-    if matched_navoi and kw not in ("навои", "navoi"):
-        lines.append(
-            f"\n📡 <b>OLT Навои объектларида ({len(matched_navoi)} та)</b> "
-            f"| 👷 Монтёр: <b>{html.quote(navoi_montyor)}</b>:\n"
-        )
-        for e in matched_navoi[:8]:
-            lines.append(
-                f"• <b>{html.quote(e['number'])}</b> {html.quote(e['set'])}\n"
-                f"  🏠 {html.quote(e['address'])}"
-            )
-
-    if matched_durvadik and kw not in ("дурвадик", "durvadik"):
-        lines.append(
-            f"\n📡 <b>OLT Дурвадик объектларида ({len(matched_durvadik)} та)</b> "
-            f"| 👷 Монтёр: <b>{html.quote(durvadik_montyor)}</b>:\n"
-        )
-        for e in matched_durvadik[:8]:
-            lines.append(
-                f"• <b>{html.quote(e['number'])}</b> {html.quote(e['set'])}\n"
-                f"  🏠 {html.quote(e['address'])}"
-            )
-
-    if matched_paxtakor and kw not in ("пахтакор", "paxtakor"):
-        lines.append(
-            f"\n📡 <b>OLT Пахтакор объектларида ({len(matched_paxtakor)} та)</b> "
-            f"| 👷 Монтёр: <b>{html.quote(paxtakor_montyor)}</b>:\n"
-        )
-        for e in matched_paxtakor[:8]:
-            lines.append(
-                f"• <b>{html.quote(e['number'])}</b> {html.quote(e['set'])}\n"
-                f"  🏠 {html.quote(e['address'])}"
-            )
-
-    if (
-        not matched_ports
-        and not matched_splitters
-        and not matched_xonkobod
-        and not matched_yosh_kuch
-        and not matched_navoi
-        and not matched_durvadik
-        and not matched_paxtakor
-    ):
+    if not matched_ports and not extra_zone_rows and not matched_splitters:
         lines.append("ℹ️ Базада ҳозирча бу OLT бўйича ёзув топилмади (тугма фаол).")
 
-    return "\n".join(lines)
+    text_out = "\n".join(lines)
+    return text_out[:4000] if len(text_out) > 4000 else text_out
 
 
 def search_all_databases(query: str) -> str:
     q = query.lower().strip()
     if len(q) < 2:
-        return "⚠️ Абонент қидириш учун камида 2 та белги киритинг."
+        return "⚠️ Қидирув учун камида 2 та белги киритинг."
 
-    # 1. OLT portlaridan faqat band abonentlar bo'yicha qidirish
-    olt_sources = [
-        ("Tayanch OLT", tayanch_olt_list, tayanch_montyor),
-        ("TOMA OLT", toma_olt_list, toma_montyor),
-        ("OLT Марказ2", markaz2_olt_list, markaz2_montyor),
-        ("OLT Пахтакор", paxtakor_olt_list, paxtakor_montyor),
+    all_ports = markaz_olt_list + tayanch_olt_list + toma_olt_list + markaz2_olt_list + paxtakor_olt_list
+    olt_hits = [
+        p for p in all_ports
+        if q in f"{p['splitter']} {p['client']} {p['login']} {p['phone']} {p['ip_phone']} {p['ip']} {p['address']} {p.get('ls', '')}".lower()
     ]
 
-    olt_hits = []
-    for olt_label, port_list, default_mont in olt_sources:
-        for p in port_list:
-            if p["client"] == "Бўш порт":
-                continue
-            mont_name = detect_montyor_by_address_and_splitter(
-                p.get("address", ""), p.get("splitter", ""), olt_label, default_mont
-            )
-            haystack = (
-                f"{p['client']} {p['login']} {p['phone']} {p['ip_phone']} {p['ip']} "
-                f"{p['address']} {p['splitter']} {olt_label} {mont_name}"
-            ).lower()
-            if q in haystack:
-                item_copy = dict(p)
-                item_copy["olt_zone"] = olt_label
-                item_copy["montyor_display"] = mont_name
-                olt_hits.append(item_copy)
+    sub_hits = [
+        s for s in subscribers_list
+        if q in f"{s['client']} {s['login']} {s['phone']} {s['msisdn']} {s['address']}".lower()
+    ]
 
-    # 2. Abonentlar bazasidan qidirish + OLT / montyor hududini aniqlash
-    sub_hits = []
-    for s in subscribers_list:
-        haystack = f"{s['client']} {s['login']} {s['phone']} {s['msisdn']} {s['address']}".lower()
-        if q in haystack:
-            addr_low = s["address"].lower()
-            matched_zones = []
+    sp_hits = [
+        sp for sp in splitters_list
+        if q in f"{sp['number']} {sp['splitter']} {sp['model']} {sp['address']} {sp['town']} {sp['real_sn']}".lower()
+    ]
 
-            for p in olt_hits:
-                if p["login"] != "-" and p["login"].lower() == s["login"].lower():
-                    matched_zones.append(f"{p['olt_zone']} — {p['montyor_display']}")
+    toma_sp_hits = [
+        e for e in toma_equipment_list
+        if q in f"{e['set']} {e['number']} {e['address']} {e['serial']}".lower()
+    ]
 
-            if any(k in addr_low for k in ("paxtakor", "пахтакор", "қирқёп", "qirqyop", "сарапоён", "sarapoyon")):
-                matched_zones.append(f"OLT Пахтакор — {paxtakor_montyor}")
-            if any(k in addr_low for k in ("xonkobod", "хонкобод", "тинчлик", "tinchlik")):
-                matched_zones.append(f"OLT Xonkobod — {xonkobod_montyor}")
-            if any(k in addr_low for k in ("ёш куч", "yosh kuch", "yoshkuch", "олмазор", "olmazor")):
-                matched_zones.append(f"OLT Yosh kuch — {yosh_kuch_montyor}")
-            if any(k in addr_low for k in ("навои", "navoi", "навхос", "navxos", "дўстлик", "do'stlik")):
-                matched_zones.append(f"OLT Навои — {navoi_montyor}")
-            if any(k in addr_low for k in ("дурвадик", "durvadik", "сарқипчоқ", "sarqipchoq", "мадир", "madir")):
-                matched_zones.append(f"OLT Дурвадик — {durvadik_montyor}")
+    xonkobod_hits = [
+        e for e in xonkobod_equipment_list
+        if q in f"{e['set']} {e['number']} {e['address']} {e['serial']}".lower()
+    ]
 
-            unique_zones = list(dict.fromkeys(matched_zones))
-            sub_copy = dict(s)
-            sub_copy["zone_info"] = ", ".join(unique_zones) if unique_zones else f"Хонқа тумани — {tayanch_montyor}"
-            sub_hits.append(sub_copy)
+    yosh_kuch_hits = [
+        e for e in yosh_kuch_equipment_list
+        if q in f"{e['set']} {e['number']} {e['street']} {e['address']}".lower()
+    ]
 
-    if not olt_hits and not sub_hits:
-        return f"❌ <b>«{html.quote(query)}»</b> бўйича абонент топилмади."
+    navoi_hits = [
+        e for e in navoi_equipment_list
+        if q in f"{e['set']} {e['number']} {e['repeat_code']} {e['address']}".lower()
+    ]
 
-    out = [f"🔎 <b>Абонент қидируви натижалари («{html.quote(query)}»):</b>"]
+    markaz2_hits = [
+        e for e in markaz2_scheme_list
+        if q in f"{e['set']} {e['splitter_single']} {e['orks_os']} {e['splitter_ur']} {e['port_1xn']} {e['address']}".lower()
+    ]
+
+    durvadik_hits = [
+        e for e in durvadik_list
+        if q in f"{e['set']} {e['number']} {e['address']}".lower()
+    ]
+
+    paxtakor_hits = [
+        e for e in paxtakor_list
+        if q in f"{e['set']} {e['number']} {e['address']}".lower()
+    ]
+
+    has_any = any([
+        olt_hits, sub_hits, sp_hits, toma_sp_hits, xonkobod_hits,
+        yosh_kuch_hits, navoi_hits, markaz2_hits, durvadik_hits, paxtakor_hits
+    ])
+    if not has_any:
+        return f"❌ <b>«{html.quote(query)}»</b> бўйича ҳеч нарса топилмади."
+
+    out = [f"🔎 <b>Қидирув натижалари («{html.quote(query)}»):</b>"]
 
     if olt_hits:
-        out.append(f"\n🔌 <b>OLT абонентларида ({len(olt_hits)} та):</b>")
-        for p in olt_hits[:10]:
+        out.append(f"\n🔌 <b>OLT портларида ({len(olt_hits)} та):</b>")
+        for p in olt_hits[:8]:
             extra = []
+            if p.get("ls") and p["ls"] != "-":
+                extra.append(f"Л/С: <code>{html.quote(p['ls'])}</code>")
             if p["ip_phone"] != "-":
                 extra.append(f"IP-тел: {html.quote(p['ip_phone'])}")
             if p["ip"] != "-":
                 extra.append(f"IP: <code>{html.quote(p['ip'])}</code>")
             extra_str = f" | {' | '.join(extra)}" if extra else ""
-
             out.append(
-                f"• <b>{html.quote(p['client'])}</b> ({html.quote(p['splitter'])} — {html.quote(p['port'])}-порт)\n"
-                f"  📍 Ҳудуд: <b>{html.quote(p['olt_zone'])}</b> | 👷 Монтёр: <b>{html.quote(p['montyor_display'])}</b>\n"
-                f"  🔑 <code>{html.quote(p['login'])}</code> | 📞 Тел: {html.quote(p['phone'])}{extra_str}\n"
-                f"  🏠 Манзил: {html.quote(p['address'])}"
+                f"• <b>{html.quote(p['splitter'])}</b> ({html.quote(p['port'])}-порт) — <b>{html.quote(p['client'])}</b>\n"
+                f"  🔑 <code>{html.quote(p['login'])}</code> | 📞 {html.quote(p['phone'])}{extra_str}\n"
+                f"  🏠 {html.quote(p['address'])}"
             )
 
     if sub_hits:
         out.append(f"\n👥 <b>Абонентлар базасида ({len(sub_hits)} та):</b>")
-        for s in sub_hits[:8]:
+        for s in sub_hits[:5]:
             out.append(
                 f"• <b>{html.quote(s['client'])}</b> (<code>{html.quote(s['login'])}</code>)\n"
-                f"  📍 Ҳудуд ва монтёр: <b>{html.quote(s['zone_info'])}</b>\n"
-                f"  📞 Тел: {html.quote(s['phone'])} | Тариф: {html.quote(s['rate_plan'])} | Баланс: {html.quote(s['balance'])}\n"
-                f"  🏠 Манзил: {html.quote(s['address'])}"
+                f"  📞 {html.quote(s['phone'])} | Тариф: {html.quote(s['rate_plan'])} | Баланс: {html.quote(s['balance'])}\n"
+                f"  🏠 {html.quote(s['address'])}"
             )
 
-    return "\n".join(out)
+    if sp_hits:
+        out.append(f"\n⚡ <b>Сплиттерлар базасида ({len(sp_hits)} та):</b>")
+        for sp in sp_hits[:5]:
+            out.append(
+                f"• <b>{html.quote(sp['number'])}</b> ({html.quote(sp['splitter'])} / {html.quote(sp['model'])})\n"
+                f"  📍 {html.quote(sp['town'])}, {html.quote(sp['address'])} | S/N: <code>{html.quote(sp['real_sn'])}</code>"
+            )
 
+    if toma_sp_hits:
+        out.append(f"\n📡 <b>TOMA сплиттерларида ({len(toma_sp_hits)} та):</b>")
+        for e in toma_sp_hits[:6]:
+            out.append(
+                f"• <b>{html.quote(e['number'])}</b> ({html.quote(e['set'])})\n"
+                f"  🔢 S/N: <code>{html.quote(e['serial'])}</code> | 🏠 {html.quote(e['address'])}"
+            )
 
-async def send_long_message(target_msg: Message, text: str, reply_markup=None):
-    max_len = 4000
-    if len(text) <= max_len:
-        await target_msg.answer(text, reply_markup=reply_markup)
-        return
+    if xonkobod_hits:
+        out.append(f"\n🏘 <b>OLT Xonkobod сплиттерларида ({len(xonkobod_hits)} та):</b>")
+        for e in xonkobod_hits[:5]:
+            out.append(
+                f"• <b>{html.quote(e['number'])}</b> ({html.quote(e['set'])})\n"
+                f"  🔢 S/N: <code>{html.quote(e['serial'])}</code> | 🏠 {html.quote(e['address'])}"
+            )
 
-    parts = []
-    current = ""
-    for line in text.split("\n"):
-        if len(current) + len(line) + 1 > max_len:
-            parts.append(current)
-            current = line
-        else:
-            current = f"{current}\n{line}" if current else line
-    if current:
-        parts.append(current)
+    if yosh_kuch_hits:
+        out.append(f"\n🌱 <b>OLT Yosh kuch сплиттерларида ({len(yosh_kuch_hits)} та):</b>")
+        for e in yosh_kuch_hits[:5]:
+            out.append(
+                f"• <b>{html.quote(e['number'])}</b> ({html.quote(e['set'])})\n"
+                f"  🛣 Кўча: {html.quote(e['street'])} | 🏠 {html.quote(e['address'])}"
+            )
 
-    for i, part in enumerate(parts):
-        await target_msg.answer(part, reply_markup=reply_markup if i == len(parts) - 1 else None)
+    if navoi_hits:
+        out.append(f"\n🧭 <b>OLT Navoi сплиттерларида ({len(navoi_hits)} та):</b>")
+        for e in navoi_hits[:5]:
+            out.append(
+                f"• <b>{html.quote(e['number'])}</b> ({html.quote(e['set'])})\n"
+                f"  🏠 {html.quote(e['address'])}"
+            )
+
+    if markaz2_hits:
+        out.append(f"\n🏙 <b>OLT Markaz 2 схемасида ({len(markaz2_hits)} та):</b>")
+        for e in markaz2_hits[:5]:
+            out.append(
+                f"• <b>{html.quote(e['splitter_single'])}</b> / <b>{html.quote(e['splitter_ur'])}</b> ({html.quote(e['port_1xn'])})\n"
+                f"  🏠 {html.quote(e['address'])}"
+            )
+
+    if durvadik_hits:
+        out.append(f"\n📍 <b>OLT Durvadik сплиттерларида ({len(durvadik_hits)} та):</b>")
+        for e in durvadik_hits[:5]:
+            out.append(
+                f"• <b>{html.quote(e['number'])}</b> ({html.quote(e['set'])})\n"
+                f"  🏠 {html.quote(e['address'])}"
+            )
+
+    if paxtakor_hits:
+        out.append(f"\n🌾 <b>OLT Paxtakor сплиттерларида ({len(paxtakor_hits)} та):</b>")
+        for e in paxtakor_hits[:5]:
+            out.append(
+                f"• <b>{html.quote(e['number'])}</b> ({html.quote(e['set'])})\n"
+                f"  🏠 {html.quote(e['address'])}"
+            )
+
+    text_res = "\n".join(out)
+    return text_res[:4000] if len(text_res) > 4000 else text_res
 
 
 @dp.message(CommandStart())
-async def cmd_start(message: Message):
-    await message.answer(
-        "👋 Ассалому алайкум!\n"
-        "<b>Хонқа тумани</b> оптик тармоқ, OLT, сплиттер, абонент ва монтёрлар маълумот базаси ботига хуш келибсиз.\n\n"
-        "Қуйидаги менюдан керакли бўлимни танланг ёки абонент қидириш учун Ф.И.Ш., логин, телефон ёки манзил ёзинг.",
-        reply_markup=keyboard
-    )
+async def command_start_handler(message: Message) -> None:
+    if message.from_user.id == ADMIN_ID or message.from_user.id in authorized_users:
+        user_name = html.quote(message.from_user.first_name)
+        await message.answer(
+            f"Ассалому алайкум, {user_name}!\n"
+            f"<b>@STP_Xonqa_bot</b> хизматингизга тайёр. Керакли бўлимни танланг:",
+            reply_markup=keyboard
+        )
+    else:
+        await message.answer("🔐 Ассалому алайкум! Ботдан фойдаланиш учун махфий паролни киритинг:")
 
 
 @dp.message(Command("stats"))
-async def cmd_stats(message: Message):
+async def stats_handler(message: Message) -> None:
+    if message.from_user.id != ADMIN_ID:
+        return
+    mkz_busy = sum(1 for x in markaz_olt_list if x["client"] != "Бўш порт")
+    t_busy = sum(1 for x in tayanch_olt_list if x["client"] != "Бўш порт")
+    m_busy = sum(1 for x in toma_olt_list if x["client"] != "Бўш порт")
     await message.answer(
-        f"📊 <b>База статистикаси:</b>\n"
-        f"• Сплиттерлар: <b>{len(splitters_list)} та</b>\n"
-        f"• Абонентлар: <b>{len(subscribers_list)} та</b>\n"
-        f"• Tayanch OLT сплиттерлар: <b>{len(tayanch_splitters_order)} та</b> ({len(tayanch_olt_list)} порт | Монтёр: <b>{html.quote(tayanch_montyor)}</b>)\n"
-        f"• TOMA OLT сплиттерлар: <b>{len(toma_splitters_order)} та</b> ({len(toma_olt_list)} порт | Монтёр: <b>{html.quote(toma_montyor)}</b>)\n"
-        f"• TOMA ускуналар ({html.quote(toma_source_file)}): <b>{len(toma_equipment_list)} та</b> (Монтёр: <b>{html.quote(toma_montyor)}</b>)\n"
-        f"• OLT Xonkobod ускуналар: <b>{len(xonkobod_equipment_list)} та</b> (Монтёр: <b>{html.quote(xonkobod_montyor)}</b>)\n"
-        f"• OLT Yosh kuch объектлар: <b>{len(yosh_kuch_equipment_list)} та</b> (Монтёр: <b>{html.quote(yosh_kuch_montyor)}</b>)\n"
-        f"• OLT Навои объектлар ({html.quote(navoi_source_file)}): <b>{len(navoi_equipment_list)} та</b> (Монтёр: <b>{html.quote(navoi_montyor)}</b>)\n"
-        f"• OLT Марказ2 сплиттерлар: <b>{len(markaz2_splitters_order)} та</b> ({len(markaz2_olt_list)} порт, {len(markaz2_scheme_list)} схема | Монтёр: <b>{html.quote(markaz2_montyor)}</b>)\n"
-        f"• OLT Дурвадик объектлар: <b>{len(durvadik_list)} та</b> (Монтёр: <b>{html.quote(durvadik_montyor)}</b>)\n"
-        f"• OLT Пахтакор сплиттерлар: <b>{len(paxtakor_splitters_order)} та</b> ({len(paxtakor_olt_list)} порт, {len(paxtakor_list)} объект | {html.quote(paxtakor_source_file)} | Монтёр: <b>{html.quote(paxtakor_montyor)}</b>)",
-        reply_markup=keyboard
+        f"📊 Паролни киритиб уланган ходимлар: {len(authorized_users)} та\n"
+        f"📦 Сплиттерлар: {len(splitters_list)} та\n"
+        f"🏢 Markaz OLT: {len(markaz_splitters_order)} та сплиттер, {len(markaz_olt_list)} та порт (Банд: {mkz_busy} та)\n"
+        f"🔌 Tayanch OLT: {len(tayanch_splitters_order)} та сплиттер, {len(tayanch_olt_list)} та порт (Банд: {t_busy} та)\n"
+        f"👷 Tayanch OLT монтёри: <b>{html.quote(tayanch_montyor)}</b>\n"
+        f"📡 TOMA OLT: {len(toma_splitters_order)} та сплиттер, {len(toma_olt_list)} та порт (Банд: {m_busy} та), ускуналар: {len(toma_equipment_list)} та\n"
+        f"🏘 Xonkobod: {len(xonkobod_equipment_list)} та | 🌱 Yosh kuch: {len(yosh_kuch_equipment_list)} та | 🧭 Navoi: {len(navoi_equipment_list)} та\n"
+        f"🏙 Markaz 2 схема: {len(markaz2_scheme_list)} та, портлар: {len(markaz2_olt_list)} та\n"
+        f"📍 Durvadik: {len(durvadik_list)} та | 🌾 Paxtakor: {len(paxtakor_list)} та (портлар: {len(paxtakor_olt_list)} та)\n"
+        f"🏢 Қўшимча OLT тугмалари: {len(EXTRA_OLT_NAMES)} та\n"
+        f"👥 Хонқа абонентлари: {len(subscribers_list)} та"
     )
 
 
-@dp.message(F.text == "🌐 Интернет тарифлари")
-async def show_tariffs(message: Message):
-    await message.answer(
-        "🌐 <b>UZTELECOM — Хонқа тумани уй интернети тарифлари:</b>\n\n"
-        "⚡ <b>100 Мбит/с</b> — барқарор уй интернети\n"
-        "🚀 <b>200 Мбит/с</b> — юқори тезлик ва HD/4K контент\n"
-        "💎 <b>1 Гбит/с</b> — максимал тезлик ва кўп қурилмали уйлар учун\n\n"
-        "🎁 Уланишда SIM-карта, Wi-Fi 5/6 роутер ва 100 метргача drop кабель имкониятлари мавжуд.\n"
-        "📞 Уланиш ва техник ёрдам: <code>+998995603937</code>",
-        reply_markup=keyboard
-    )
+@dp.message()
+async def text_handler(message: Message) -> None:
+    if not message.text:
+        return
+    user_id = message.from_user.id
+    text = message.text.strip()
 
-
-@dp.message(F.text == "🔍 Абонент қидириш")
-async def prompt_search(message: Message):
-    await message.answer(
-        "🔍 <b>Абонент қидириш учун маълумот киритинг:</b>\n"
-        "• Абонент Ф.И.Ш. ёки логини\n"
-        "• Телефон рақами ёки IP-манзил\n"
-        "• Кўча / маҳалла / уй манзили",
-        reply_markup=keyboard
-    )
-
-
-@dp.message(F.text == "🔌 Tayanch OLT")
-async def show_tayanch_olt(message: Message):
-    if not tayanch_splitters_order:
-        await message.answer("⚠️ <b>Tayanch OLT</b> маълумотлари топилмади.", reply_markup=keyboard)
+    if user_id != ADMIN_ID and user_id not in authorized_users:
+        if text == SECRET_PASSWORD:
+            authorized_users.add(user_id)
+            user_name = html.quote(message.from_user.first_name)
+            await message.answer(
+                f"✅ Пароль тўғри! Хуш келибсиз, {user_name}.\nКеракли бўлимни танланг:",
+                reply_markup=keyboard
+            )
+        else:
+            await message.answer("❌ Пароль нотўғри! Қайта уриниб кўринг:")
         return
 
-    mk = build_olt_page_keyboard(
-        splitters_order=tayanch_splitters_order,
-        by_splitter=tayanch_by_splitter,
-        prefixes=["Tayanch OLT", "Tayanch"],
-        cb_prefix="tolt",
-        page=0
-    )
-    await message.answer(
-        f"🔌 <b>Tayanch OLT</b> сплиттерлари (Жами: <b>{len(tayanch_splitters_order)} та</b>)\n"
-        f"👷 Монтёр: <b>{html.quote(tayanch_montyor)}</b>\n"
-        "Сплиттерни танланг:",
-        reply_markup=mk
-    )
-
-
-@dp.message(F.text == "📡 TOMA")
-async def show_toma_olt(message: Message):
-    if not toma_splitters_order and not toma_equipment_list:
-        await message.answer("⚠️ <b>TOMA</b> маълумотлари топилмади.", reply_markup=keyboard)
-        return
-
-    if toma_splitters_order:
-        mk = build_olt_page_keyboard(
-            splitters_order=toma_splitters_order,
-            by_splitter=toma_by_splitter,
-            prefixes=["TOMA OLT", "TOMA", "Tomo"],
-            cb_prefix="molt",
-            page=0
-        )
+    if text == "🌐 Интернет тарифлари":
         await message.answer(
-            f"📡 <b>TOMA OLT</b> сплиттерлари (Жами: <b>{len(toma_splitters_order)} та</b>)\n"
-            f"👷 Монтёр: <b>{html.quote(toma_montyor)}</b>\n"
-            "Сплиттерни танланг:",
-            reply_markup=mk
+            "<b>UZTELECOM Home Интернет тарифлари (Ҳаммаси бирга):</b>\n\n"
+            "🔥 <b>Ҳаммаси бирга 4</b> (500 Мбит/с) - 500 000 сўм/ой\n"
+            "🔥 <b>Ҳаммаси бирга 3+</b> (350 Мбит/с) - 350 000 сўм/ой\n"
+            "🔥 <b>Ҳаммаси бирга 3</b> (250 Мбит/с) - 215 000 сўм/ой\n"
+            "🔥 <b>Ҳаммаси бирга 2+</b> (150 Мбит/с) - 175 000 сўм/ой\n\n"
+            "📞 Масъул: +998995603937"
         )
+    elif text == "🔍 Абонент ва сплиттер қидириш":
+        await message.answer(
+            "🔍 Қидирмоқчи бўлган абонент логини, Ф.И.Ш., телефон рақами, манзил, S/N, IP ёки сплиттер номини киритинг "
+            "(масалан: <code>m1382825</code>, <code>1/1/1</code>, <code>14/16/4</code> ёки <code>Деҳқонбозор</code>):"
+        )
+    elif text == "🏢 Markaz OLT":
+        if not markaz_splitters_order:
+            await message.answer("❌ Markaz OLT базаси бўш ёки файл топилмади.")
+            return
+        mkz_busy = sum(1 for x in markaz_olt_list if x["client"] != "Бўш порт")
+        await message.answer(
+            f"🏢 <b>Markaz OLT сплиттерлари</b>\n"
+            f"👷 Участка монтёри: <b>{html.quote(markaz_montyor)}</b>\n"
+            f"📊 Жами: {len(markaz_splitters_order)} та сплиттер, {mkz_busy}/{len(markaz_olt_list)} порт банд\n"
+            f"Керакли сплиттерни танланг:",
+            reply_markup=build_olt_page_keyboard(
+                markaz_splitters_order, markaz_by_splitter, ["OLT Markaz"], "m1olt", 0
+            )
+        )
+    elif text == "🔌 Tayanch OLT":
+        if not tayanch_splitters_order:
+            await message.answer("❌ Tayanch OLT базаси бўш ёки файл топилмади.")
+            return
+        t_busy = sum(1 for x in tayanch_olt_list if x["client"] != "Бўш порт")
+        await message.answer(
+            f"🔌 <b>Tayanch OLT сплиттерлари</b>\n"
+            f"👷 Участка монтёри: <b>{html.quote(tayanch_montyor)}</b>\n"
+            f"📊 Жами: {len(tayanch_splitters_order)} та сплиттер, {t_busy}/{len(tayanch_olt_list)} порт банд\n"
+            f"Керакли сплиттерни танланг:",
+            reply_markup=build_olt_page_keyboard(
+                tayanch_splitters_order, tayanch_by_splitter, ["OLT Таянч"], "tolt", 0
+            )
+        )
+    elif text == "📡 TOMA":
+        if not toma_splitters_order:
+            await message.answer("❌ TOMA OLT базаси бўш ёки файл топилмади.")
+            return
+        m_busy = sum(1 for x in toma_olt_list if x["client"] != "Бўш порт")
+        await message.answer(
+            f"📡 <b>TOMA OLT сплиттерлари</b>\n"
+            f"👷 Участка монтёри: <b>{html.quote(toma_montyor)}</b>\n"
+            f"📊 Жами: {len(toma_splitters_order)} та сплиттер, {m_busy}/{len(toma_olt_list)} порт банд\n"
+            f"Керакли сплиттерни танланг:",
+            reply_markup=build_olt_page_keyboard(
+                toma_splitters_order, toma_by_splitter, ["OLT ТOMA", "OLT TOMA", "OLT ТОМА"], "molt", 0
+            )
+        )
+    elif text == "👷 Электрамонтёрлар":
+        await message.answer(
+            "👷 <b>Хонқа тумани электрамонтёрлари рўйхати:</b>\nМаълумот олиш учун ходимни танланг:",
+            reply_markup=build_electricians_keyboard()
+        )
+    elif text in EXTRA_OLT_BUTTON_MAP:
+        olt_name = EXTRA_OLT_BUTTON_MAP[text]
+        await message.answer(format_extra_olt_summary(olt_name))
     else:
-        text, page = format_toma_eq_page_text(0)
-        mk = build_toma_eq_page_keyboard(page)
-        await message.answer(text, reply_markup=mk)
+        await message.answer(search_all_databases(text))
 
 
-@dp.message(F.text == "👷 Электрамонтёрлар")
-async def show_electricians(message: Message):
-    await message.answer(
-        "👷 <b>Хонқа тумани электрамонтёрлари:</b>\nМаълумот олиш учун ходимни танланг:",
-        reply_markup=build_electricians_keyboard()
-    )
+# ==================== CALLBACK HANDLERS ====================
+
+@dp.callback_query(F.data.startswith("m1olt_"))
+async def markaz_olt_callback(call: CallbackQuery) -> None:
+    parts = call.data.split("_")
+    action = parts[1]
+
+    if action == "noop":
+        await call.answer()
+        return
+
+    if action == "pg":
+        page = int(parts[2])
+        mkz_busy = sum(1 for x in markaz_olt_list if x["client"] != "Бўш порт")
+        await call.message.edit_text(
+            f"🏢 <b>Markaz OLT сплиттерлари</b>\n"
+            f"👷 Участка монтёри: <b>{html.quote(markaz_montyor)}</b>\n"
+            f"📊 Жами: {len(markaz_splitters_order)} та сплиттер, {mkz_busy}/{len(markaz_olt_list)} порт банд\n"
+            f"Керакли сплиттерни танланг:",
+            reply_markup=build_olt_page_keyboard(
+                markaz_splitters_order, markaz_by_splitter, ["OLT Markaz"], "m1olt", page
+            )
+        )
+        await call.answer()
+
+    elif action == "sp":
+        idx = int(parts[2])
+        page = int(parts[3])
+        if 0 <= idx < len(markaz_splitters_order):
+            sp_name = markaz_splitters_order[idx]
+            text = format_splitter_ports_text(sp_name, markaz_by_splitter, markaz_montyor)
+            back_kb = InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="⬅️ Сплиттерлар рўйхатига қайтиш", callback_data=f"m1olt_pg_{page}")]
+            ])
+            await call.message.edit_text(text[:4090], reply_markup=back_kb)
+        await call.answer()
+
+
+@dp.callback_query(F.data.startswith("tolt_"))
+async def tayanch_olt_callback(call: CallbackQuery) -> None:
+    parts = call.data.split("_")
+    action = parts[1]
+
+    if action == "noop":
+        await call.answer()
+        return
+
+    if action == "pg":
+        page = int(parts[2])
+        t_busy = sum(1 for x in tayanch_olt_list if x["client"] != "Бўш порт")
+        await call.message.edit_text(
+            f"🔌 <b>Tayanch OLT сплиттерлари</b>\n"
+            f"👷 Участка монтёри: <b>{html.quote(tayanch_montyor)}</b>\n"
+            f"📊 Жами: {len(tayanch_splitters_order)} та сплиттер, {t_busy}/{len(tayanch_olt_list)} порт банд\n"
+            f"Керакли сплиттерни танланг:",
+            reply_markup=build_olt_page_keyboard(
+                tayanch_splitters_order, tayanch_by_splitter, ["OLT Таянч"], "tolt", page
+            )
+        )
+        await call.answer()
+
+    elif action == "sp":
+        idx = int(parts[2])
+        page = int(parts[3])
+        if 0 <= idx < len(tayanch_splitters_order):
+            sp_name = tayanch_splitters_order[idx]
+            text = format_splitter_ports_text(sp_name, tayanch_by_splitter, tayanch_montyor)
+            back_kb = InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="⬅️ Сплиттерлар рўйхатига қайтиш", callback_data=f"tolt_pg_{page}")]
+            ])
+            await call.message.edit_text(text[:4090], reply_markup=back_kb)
+        await call.answer()
+
+
+@dp.callback_query(F.data.startswith("molt_"))
+async def toma_olt_callback(call: CallbackQuery) -> None:
+    parts = call.data.split("_")
+    action = parts[1]
+
+    if action == "noop":
+        await call.answer()
+        return
+
+    if action == "pg":
+        page = int(parts[2])
+        m_busy = sum(1 for x in toma_olt_list if x["client"] != "Бўш порт")
+        await call.message.edit_text(
+            f"📡 <b>TOMA OLT сплиттерлари</b>\n"
+            f"👷 Участка монтёри: <b>{html.quote(toma_montyor)}</b>\n"
+            f"📊 Жами: {len(toma_splitters_order)} та сплиттер, {m_busy}/{len(toma_olt_list)} порт банд\n"
+            f"Керакли сплиттерни танланг:",
+            reply_markup=build_olt_page_keyboard(
+                toma_splitters_order, toma_by_splitter, ["OLT ТOMA", "OLT TOMA", "OLT ТОМА"], "molt", page
+            )
+        )
+        await call.answer()
+
+    elif action == "sp":
+        idx = int(parts[2])
+        page = int(parts[3])
+        if 0 <= idx < len(toma_splitters_order):
+            sp_name = toma_splitters_order[idx]
+            text = format_splitter_ports_text(sp_name, toma_by_splitter, toma_montyor)
+            back_kb = InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="⬅️ Сплиттерлар рўйхатига қайтиш", callback_data=f"molt_pg_{page}")]
+            ])
+            await call.message.edit_text(text[:4090], reply_markup=back_kb)
+        await call.answer()
 
 
 @dp.callback_query(F.data.startswith("elect_"))
-async def cb_electrician_detail(callback: CallbackQuery):
-    info = ELECTRICIANS_DATA.get(callback.data)
-    if not info:
-        await callback.answer("Маълумот топилмади", show_alert=True)
+async def electrician_callback(call: CallbackQuery) -> None:
+    if call.data == "elect_back":
+        await call.message.edit_text(
+            "👷 <b>Хонқа тумани электрамонтёрлари рўйхати:</b>\nМаълумот олиш учун ходимни танланг:",
+            reply_markup=build_electricians_keyboard()
+        )
+        await call.answer()
         return
 
-    text = (
-        f"👷 <b>{html.quote(info['name'])}</b>\n"
-        f"📞 Телефон: <code>{html.quote(info['phone'])}</code>\n"
-        f"📍 Ҳудуд: {html.quote(info['zone'])}\n"
-        f"🛠 Вазифаси: {html.quote(info['task'])}"
-    )
-    await callback.message.answer(text, reply_markup=build_electricians_keyboard())
-    await callback.answer()
+    info = ELECTRICIANS_DATA.get(call.data)
+    if info:
+        text = (
+            f"👷 <b>{html.quote(info['name'])}</b>\n\n"
+            f"📞 Телефон: <code>{html.quote(info['phone'])}</code>\n"
+            f"📍 Ҳудуд: {html.quote(info['zone'])}\n"
+            f"🛠 Вазифаси: {html.quote(info['task'])}"
+        )
+        back_kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="⬅️ Рўйхатга қайтиш", callback_data="elect_back")]
+        ])
+        await call.message.edit_text(text, reply_markup=back_kb)
+    await call.answer()
 
 
-@dp.callback_query(F.data.startswith(("tolt_", "molt_", "m2olt_", "pxolt_")))
-async def cb_olt_pagination_and_ports(callback: CallbackQuery):
-    data = callback.data
-    if data.startswith("tolt_"):
-        prefix = "tolt"
-        sp_order = tayanch_splitters_order
-        by_sp = tayanch_by_splitter
-        sp_prefixes = ["Tayanch OLT", "Tayanch"]
-        montyor = tayanch_montyor
-        title = "Tayanch OLT"
-    elif data.startswith("molt_"):
-        prefix = "molt"
-        sp_order = toma_splitters_order
-        by_sp = toma_by_splitter
-        sp_prefixes = ["TOMA OLT", "TOMA", "Tomo"]
-        montyor = toma_montyor
-        title = "TOMA OLT"
-    elif data.startswith("m2olt_"):
-        prefix = "m2olt"
-        sp_order = markaz2_splitters_order
-        by_sp = markaz2_by_splitter
-        sp_prefixes = ["OLT Markaz 2", "Markaz 2", "Markaz"]
-        montyor = markaz2_montyor
-        title = "OLT Марказ2"
-    else:
-        prefix = "pxolt"
-        sp_order = paxtakor_splitters_order
-        by_sp = paxtakor_by_splitter
-        sp_prefixes = ["OLT Paxtakor", "Paxtakor"]
-        montyor = paxtakor_montyor
-        title = "OLT Пахтакор"
+# ==================== HEALTHCHECK & MAIN ====================
 
-    if data.endswith("_noop"):
-        await callback.answer()
-        return
-
-    parts = data.split("_")
-    if len(parts) >= 3 and parts[1] == "pg":
-        try:
-            page = int(parts[2])
-        except ValueError:
-            page = 0
-        mk = build_olt_page_keyboard(sp_order, by_sp, sp_prefixes, prefix, page)
-        await callback.message.edit_reply_markup(reply_markup=mk)
-        await callback.answer()
-        return
-
-    if len(parts) >= 4 and parts[1] == "sp":
-        try:
-            sp_idx = int(parts[2])
-        except ValueError:
-            await callback.answer("Сплиттер индекси нотўғри", show_alert=True)
-            return
-
-        if 0 <= sp_idx < len(sp_order):
-            sp_name = sp_order[sp_idx]
-            formatted = format_splitter_ports_text(sp_name, by_sp, montyor=montyor, olt_label=title)
-            await send_long_message(callback.message, formatted)
-            await callback.answer()
-        else:
-            await callback.answer(f"{title} сплиттери топилмади", show_alert=True)
-        return
-
-    await callback.answer()
-
-
-@dp.callback_query(F.data.startswith("tomaeq_"))
-async def cb_toma_eq_pagination(callback: CallbackQuery):
-    if callback.data == "tomaeq_noop":
-        await callback.answer()
-        return
-
-    if callback.data.startswith("tomaeq_pg_"):
-        try:
-            page = int(callback.data.split("_")[2])
-        except ValueError:
-            page = 0
-        text, current_page = format_toma_eq_page_text(page)
-        mk = build_toma_eq_page_keyboard(current_page)
-        await callback.message.edit_text(text, reply_markup=mk)
-        await callback.answer()
-        return
-
-    await callback.answer()
-
-
-@dp.callback_query(F.data.startswith("xonk_"))
-async def cb_xonkobod_pagination(callback: CallbackQuery):
-    if callback.data == "xonk_noop":
-        await callback.answer()
-        return
-
-    if callback.data.startswith("xonk_pg_"):
-        try:
-            page = int(callback.data.split("_")[2])
-        except ValueError:
-            page = 0
-        text, current_page = format_xonkobod_page_text(page)
-        mk = build_xonkobod_page_keyboard(current_page)
-        await callback.message.edit_text(text, reply_markup=mk)
-        await callback.answer()
-        return
-
-    await callback.answer()
-
-
-@dp.callback_query(F.data.startswith("yk_"))
-async def cb_yosh_kuch_pagination(callback: CallbackQuery):
-    if callback.data == "yk_noop":
-        await callback.answer()
-        return
-
-    if callback.data.startswith("yk_pg_"):
-        try:
-            page = int(callback.data.split("_")[2])
-        except ValueError:
-            page = 0
-        text, current_page = format_yosh_kuch_page_text(page)
-        mk = build_yosh_kuch_page_keyboard(current_page)
-        await callback.message.edit_text(text, reply_markup=mk)
-        await callback.answer()
-        return
-
-    await callback.answer()
-
-
-@dp.callback_query(F.data.startswith("nav_"))
-async def cb_navoi_pagination(callback: CallbackQuery):
-    if callback.data == "nav_noop":
-        await callback.answer()
-        return
-
-    if callback.data.startswith("nav_pg_"):
-        try:
-            page = int(callback.data.split("_")[2])
-        except ValueError:
-            page = 0
-        text, current_page = format_navoi_page_text(page)
-        mk = build_navoi_page_keyboard(current_page)
-        await callback.message.edit_text(text, reply_markup=mk)
-        await callback.answer()
-        return
-
-    await callback.answer()
-
-
-@dp.callback_query(F.data.startswith("durv_"))
-async def cb_durvadik_pagination(callback: CallbackQuery):
-    if callback.data == "durv_noop":
-        await callback.answer()
-        return
-
-    if callback.data.startswith("durv_pg_"):
-        try:
-            page = int(callback.data.split("_")[2])
-        except ValueError:
-            page = 0
-        text, current_page = format_durvadik_page_text(page)
-        mk = build_durvadik_page_keyboard(current_page)
-        await callback.message.edit_text(text, reply_markup=mk)
-        await callback.answer()
-        return
-
-    await callback.answer()
-
-
-@dp.callback_query(F.data.startswith("paxt_"))
-async def cb_paxtakor_pagination(callback: CallbackQuery):
-    if callback.data == "paxt_noop":
-        await callback.answer()
-        return
-
-    if callback.data.startswith("paxt_pg_"):
-        try:
-            page = int(callback.data.split("_")[2])
-        except ValueError:
-            page = 0
-        text, current_page = format_paxtakor_page_text(page)
-        mk = build_paxtakor_page_keyboard(current_page)
-        await callback.message.edit_text(text, reply_markup=mk)
-        await callback.answer()
-        return
-
-    await callback.answer()
-
-
-@dp.message(F.text)
-async def handle_text(message: Message):
-    txt = message.text.strip()
-
-    if txt in EXTRA_OLT_BUTTON_MAP:
-        olt_name = EXTRA_OLT_BUTTON_MAP[txt]
-        if olt_name.lower() in ("марказ2", "марказ 2", "markaz2", "markaz 2") and markaz2_splitters_order:
-            mk = build_olt_page_keyboard(
-                splitters_order=markaz2_splitters_order,
-                by_splitter=markaz2_by_splitter,
-                prefixes=["OLT Markaz 2", "Markaz 2", "Markaz"],
-                cb_prefix="m2olt",
-                page=0
-            )
-            await message.answer(
-                f"🏢 <b>OLT Марказ2</b> сплиттерлари (Жами: <b>{len(markaz2_splitters_order)} та</b>)\n"
-                f"👷 Монтёр: <b>{html.quote(markaz2_montyor)}</b>\n"
-                "Сплиттерни танланг:",
-                reply_markup=mk
-            )
-            return
-
-        if olt_name.lower() in ("дурвадик", "durvadik") and durvadik_list:
-            text, page = format_durvadik_page_text(0)
-            mk = build_durvadik_page_keyboard(page)
-            await message.answer(text, reply_markup=mk)
-            return
-
-        if olt_name.lower() in ("пахтакор", "paxtakor"):
-            if paxtakor_splitters_order:
-                mk = build_olt_page_keyboard(
-                    splitters_order=paxtakor_splitters_order,
-                    by_splitter=paxtakor_by_splitter,
-                    prefixes=["OLT Paxtakor", "Paxtakor"],
-                    cb_prefix="pxolt",
-                    page=0
-                )
-                await message.answer(
-                    f"🏢 <b>OLT Пахтакор</b> сплиттерлари (Жами: <b>{len(paxtakor_splitters_order)} та</b>)\n"
-                    f"👷 Монтёр: <b>{html.quote(paxtakor_montyor)}</b>\n"
-                    "Сплиттерни танланг:",
-                    reply_markup=mk
-                )
-                return
-            if paxtakor_list:
-                text, page = format_paxtakor_page_text(0)
-                mk = build_paxtakor_page_keyboard(page)
-                await message.answer(text, reply_markup=mk)
-                return
-
-        if olt_name.lower() in ("хонкобод", "xonkobod") and xonkobod_equipment_list:
-            text, page = format_xonkobod_page_text(0)
-            mk = build_xonkobod_page_keyboard(page)
-            await message.answer(text, reply_markup=mk)
-            return
-
-        if olt_name.lower() in ("ёш куч", "yosh kuch", "yoshkuch") and yosh_kuch_equipment_list:
-            text, page = format_yosh_kuch_page_text(0)
-            mk = build_yosh_kuch_page_keyboard(page)
-            await message.answer(text, reply_markup=mk)
-            return
-
-        if olt_name.lower() in ("навои", "navoi") and navoi_equipment_list:
-            text, page = format_navoi_page_text(0)
-            mk = build_navoi_page_keyboard(page)
-            await message.answer(text, reply_markup=mk)
-            return
-
-        summary = format_extra_olt_summary(olt_name)
-        await send_long_message(message, summary, reply_markup=keyboard)
-        return
-
-    result = search_all_databases(txt)
-    await send_long_message(message, result, reply_markup=keyboard)
-
-
-async def health_handler(request: web.Request) -> web.Response:
-    return web.Response(text="OK")
+async def healthcheck(request):
+    return web.Response(text="Bot is running!")
 
 
 async def start_web_server():
     app = web.Application()
-    app.router.add_get("/", health_handler)
-    app.router.add_get("/health", health_handler)
+    app.router.add_get("/", healthcheck)
     runner = web.AppRunner(app)
     await runner.setup()
-    port = int(os.getenv("PORT", "8080"))
+    port = int(os.environ.get("PORT", 8080))
     site = web.TCPSite(runner, "0.0.0.0", port)
     await site.start()
-    logging.info(f"🌐 Web health server started on 0.0.0.0:{port}")
 
 
-async def main():
+async def main() -> None:
     await start_web_server()
-    bot = Bot(
-        token=TOKEN,
-        default=DefaultBotProperties(parse_mode=ParseMode.HTML)
-    )
-    logging.info("🤖 Telegram bot starting polling...")
+    bot = Bot(token=TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     await dp.start_polling(bot)
 
 
 if __name__ == "__main__":
-    try:
-        asyncio.run(main())
-    except (KeyboardInterrupt, SystemExit):
-        logging.info("🛑 Bot stopped.")
-        sys.exit(0)
+    asyncio.run(main())
